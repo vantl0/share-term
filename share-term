@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# share-term — same live terminal on two machines on the same LAN.
+# Host starts a tmux session. Friend SSHs in and attaches.
+set -euo pipefail
+
+SESSION="${SHARE_TERM_SESSION:-desk}"
+USER_NAME="$(id -un)"
+
+lan_ip() {
+  hostname -I 2>/dev/null | awk '{print $1}' \
+    || ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i=1;i<=NF;i++) if ($i=="src") {print $(i+1); exit}}'
+}
+
+need() {
+  command -v "$1" >/dev/null 2>&1 || {
+    echo "missing: $1" >&2
+    echo "install: sudo apt install -y openssh-server tmux" >&2
+    exit 1
+  }
+}
+
+usage() {
+  cat <<EOF
+share-term — one terminal, two machines (LAN)
+
+  share-term start       start a shared session and print the join command
+  share-term join        attach from this machine (you stay too)
+  share-term handoff     attach, then detach locally after friend is in
+  share-term watch       attach read-only
+  share-term stop        kill the shared session
+  share-term how         print the command your friend should run
+
+Env: SHARE_TERM_SESSION=desk
+EOF
+}
+
+how() {
+  local ip
+  ip="$(lan_ip)"
+  [[ -n "$ip" ]] || { echo "no LAN IP found" >&2; exit 1; }
+  cat <<EOF
+Friend, on the same Wi-Fi / LAN:
+
+  ssh ${USER_NAME}@${ip}
+  tmux attach -t ${SESSION}
+
+Read-only (watch, no typing):
+
+  ssh ${USER_NAME}@${ip}
+  tmux attach -t ${SESSION} -r
+EOF
+}
+
+ensure_ssh() {
+  need sshd || true
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl is-active --quiet ssh 2>/dev/null \
+      || systemctl is-active --quiet sshd 2>/dev/null \
+      || echo "hint: sudo systemctl enable --now ssh" >&2
+  fi
+}
+
+cmd="${1:-}"
+case "$cmd" in
+  start)
+    need tmux
+    ensure_ssh
+    if tmux has-session -t "$SESSION" 2>/dev/null; then
+      echo "session '$SESSION' already running"
+    else
+      tmux new-session -d -s "$SESSION"
+      echo "started session '$SESSION'"
+    fi
+    echo
+    how
+    echo
+    echo "you: tmux attach -t $SESSION"
+    exec tmux attach -t "$SESSION"
+    ;;
+  join)
+    need tmux
+    tmux has-session -t "$SESSION" 2>/dev/null || { echo "no session '$SESSION' — run: share-term start" >&2; exit 1; }
+    exec tmux attach -t "$SESSION"
+    ;;
+  handoff)
+    need tmux
+    tmux has-session -t "$SESSION" 2>/dev/null || { echo "no session '$SESSION' — run: share-term start" >&2; exit 1; }
+    echo "friend attaches with:"
+    how
+    echo
+    echo "detach locally with Ctrl-b then d  — session stays alive for him"
+    exec tmux attach -t "$SESSION"
+    ;;
+  watch)
+    need tmux
+    tmux has-session -t "$SESSION" 2>/dev/null || { echo "no session '$SESSION'" >&2; exit 1; }
+    exec tmux attach -t "$SESSION" -r
+    ;;
+  stop)
+    need tmux
+    tmux kill-session -t "$SESSION" 2>/dev/null && echo "stopped '$SESSION'" || echo "no session '$SESSION'"
+    ;;
+  how)
+    how
+    ;;
+  -h|--help|help|"")
+    usage
+    ;;
+  *)
+    echo "unknown: $cmd" >&2
+    usage
+    exit 1
+    ;;
+esac
