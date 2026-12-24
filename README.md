@@ -13,7 +13,7 @@ On **your** PC (the host):
 sudo apt install -y openssh-server tmux
 sudo systemctl enable --now ssh
 
-curl -fsSL https://raw.githubusercontent.com/iinze0/share-term/main/share-term -o ~/share-term
+curl -fsSL https://raw.githubusercontent.com/vantl0/share-term/main/share-term -o ~/share-term
 chmod +x ~/share-term
 ```
 
